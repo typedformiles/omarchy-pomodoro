@@ -21,10 +21,28 @@ Panel {
   property var timer: Model.fresh(Date.now())
   property double now: Date.now()
   property string pendingWrite: ""
-  property int cursorIndex: 0
+  property var pendingSettings: null
+  property bool settingsOpen: false
+  // The keyboard cursor: a row of `rows` and a cell within it.
+  property int cursorRow: 0
+  property int cursorCol: 0
   property bool cursorActive: false
 
   readonly property var cfg: Model.config(settings)
+  readonly property int presetIndex: Model.presetIndex(cfg)
+  readonly property string settingsSummary: strings.t("settings.summary")
+    .arg(number(cfg.workMinutes)).arg(number(cfg.shortBreakMinutes))
+    .arg(number(cfg.longBreakMinutes)).arg(number(cfg.longBreakEvery))
+  // The action buttons, the timings toggle, and the drawer's rows while it
+  // is open: presets, one stepper per numeric setting, then auto-start.
+  readonly property var rows: {
+    var r = ["actions", "settings"]
+    if (!settingsOpen) return r
+    r.push("presets")
+    for (var i = 0; i < Model.SETTINGS.length; i++) r.push(Model.SETTINGS[i].key)
+    r.push("autoStart")
+    return r
+  }
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color dim: Qt.darker(foreground, 1.4)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
@@ -126,17 +144,119 @@ Panel {
     else if (id === "skip") skip()
   }
 
-  function moveCursor(delta) {
-    if (!cursorActive) { cursorActive = true; return }
-    cursorIndex = (cursorIndex + delta + actions.length) % actions.length
+  function number(n) { return Commons.I18n.formatNumber(n, 0) }
+
+  function settingLabel(key) {
+    return key === "workMinutes" ? strings.t("phase.work")
+      : key === "shortBreakMinutes" ? strings.t("phase.short")
+      : key === "longBreakMinutes" ? strings.t("phase.long")
+      : strings.t("settings.every")
   }
 
+  function settingValue(key) {
+    var n = cfg[key]
+    var form = key === "longBreakEvery" ? "stats.sessions" : "settings.minutes"
+    return strings.tn(form, n).arg(number(n))
+  }
+
+  // Applied here at once so the panel answers the click, then written to this
+  // widget's shell.json entry once the clicking stops; the bar hands the same
+  // values back. Without a writable entry the change lasts for the session.
+  function persistSettings(values) {
+    var entry = { id: root.moduleName }
+    for (var existing in root.settings) if (existing !== "id") entry[existing] = root.settings[existing]
+    for (var key in values) entry[key] = values[key]
+    root.settings = entry
+    pendingSettings = entry
+    settingsWrite.restart()
+  }
+
+  function writeSettings() {
+    var entry = pendingSettings
+    pendingSettings = null
+    settingsWrite.stop()
+    if (entry && root.bar && root.bar.shell && typeof root.bar.shell.updateEntryInline === "function")
+      root.bar.shell.updateEntryInline(root.moduleName, entry)
+  }
+
+  function stepSetting(key, direction) {
+    var next = Model.stepSetting(key, cfg[key], direction)
+    if (next === cfg[key]) return
+    var values = {}
+    values[key] = next
+    persistSettings(values)
+  }
+
+  function applyPreset(index) {
+    var preset = Model.PRESETS[index]
+    if (preset) persistSettings(preset)
+  }
+
+  function toggleAutoStart() { persistSettings({ autoStart: !cfg.autoStart }) }
+
+  function toggleSettings() {
+    settingsOpen = !settingsOpen
+    if (!settingsOpen && cursorRow > 1) {
+      cursorRow = 1
+      cursorCol = 0
+    }
+  }
+
+  function rowCells(row) {
+    return row === "actions" ? actions.length
+      : row === "presets" ? Model.PRESETS.length
+      : Model.limits(row) ? 2
+      : 1
+  }
+
+  function cursorAt(row, col) {
+    return cursorActive && rows[cursorRow] === row && cursorCol === col
+  }
+
+  function hoverCursor(row, col) {
+    var index = rows.indexOf(row)
+    if (index < 0) return
+    cursorActive = true
+    cursorRow = index
+    cursorCol = col
+  }
+
+  function moveCursor(dx, dy) {
+    if (!cursorActive) { cursorActive = true; return }
+    if (dy !== 0) cursorRow = Math.max(0, Math.min(rows.length - 1, cursorRow + dy))
+    else cursorCol += dx
+    cursorCol = Math.max(0, Math.min(rowCells(rows[cursorRow]) - 1, cursorCol))
+  }
+
+  // Space or Enter drives the timer straight away; once the cursor has been
+  // moved it presses whatever the cursor is on.
+  function activateCursor() {
+    if (!cursorActive) { startPause(); return }
+    var row = rows[cursorRow]
+    if (row === "actions") runAction(actions[cursorCol].id)
+    else if (row === "settings") toggleSettings()
+    else if (row === "presets") applyPreset(cursorCol)
+    else if (row === "autoStart") toggleAutoStart()
+    else stepSetting(row, cursorCol === 0 ? -1 : 1)
+  }
+
+  // The drawer starts closed each time, so the panel opens on the timer.
   onOpenedChanged: {
     if (!opened) return
-    cursorIndex = 0
+    settingsOpen = false
+    cursorRow = 0
+    cursorCol = 0
     cursorActive = false
     now = Date.now()
     stateFile.reload()
+  }
+
+  Component.onDestruction: if (pendingSettings) writeSettings()
+
+  Timer {
+    id: settingsWrite
+    interval: 400
+    onTriggered: root.writeSettings()
   }
 
   ShellIpc {
@@ -218,16 +338,15 @@ Panel {
     content: PanelKeyCatcher {
       anchors.fill: parent
       implicitHeight: column.implicitHeight
-      onMoveRequested: function(dx, dy) { root.moveCursor(dx !== 0 ? dx : dy) }
-      // Space or Enter drives the timer straight away; once the cursor has
-      // been moved it presses whichever button the cursor is on.
-      onActivateRequested: root.runAction(root.cursorActive ? root.actions[root.cursorIndex].id : "toggle")
+      onMoveRequested: function(dx, dy) { root.moveCursor(dx, dy) }
+      onActivateRequested: root.activateCursor()
       onCloseRequested: root.close()
       onTabRequested: function(direction) { root.switchPanel(direction) }
       onTextKey: function(key, modifiers) {
         if (modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) return
         if (key === "r" || key === "R") root.reset()
         else if (key === "s" || key === "S") root.skip()
+        else if (key === "t" || key === "T") root.toggleSettings()
       }
 
       Column {
@@ -355,19 +474,228 @@ Panel {
               verticalPadding: Style.spacing.controlPaddingY + Style.space(2)
               bordered: true
               active: modelData.id === "toggle" && root.timer.running
-              hasCursor: root.cursorActive && root.cursorIndex === index
+              hasCursor: root.cursorAt("actions", index)
               onClicked: root.runAction(modelData.id)
-              onHovered: function(h) {
-                if (h) {
-                  root.cursorActive = true
-                  root.cursorIndex = index
-                }
+              onHovered: function(h) { if (h) root.hoverCursor("actions", index) }
+            }
+          }
+        }
+
+        // ---------- Timings: a quiet row that opens the drawer ----------
+        Button {
+          id: settingsToggle
+          width: parent.width
+          implicitHeight: Math.max(Style.spacing.controlHeight,
+            settingsTitle.implicitHeight + Style.spacing.controlPaddingY * 2)
+          foreground: root.foreground
+          fontFamily: root.fontFamily
+          hasCursor: root.cursorAt("settings", 0)
+          onClicked: root.toggleSettings()
+          onHovered: function(h) { if (h) root.hoverCursor("settings", 0) }
+
+          PlainText {
+            id: settingsTitle
+            text: strings.t("settings.title")
+            anchors.left: parent.left
+            anchors.leftMargin: Style.spacing.controlPaddingX
+            anchors.verticalCenter: parent.verticalCenter
+          }
+
+          PlainText {
+            text: root.settingsSummary
+            color: root.dim
+            opacity: root.settingsOpen ? 0 : 1
+            elide: Text.ElideLeft
+            horizontalAlignment: Text.AlignRight
+            anchors.left: settingsTitle.right
+            anchors.leftMargin: Style.space(8)
+            anchors.right: chevron.left
+            anchors.rightMargin: Style.space(8)
+            anchors.verticalCenter: parent.verticalCenter
+            Behavior on opacity { NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic } }
+          }
+
+          // Nerd Font chevron-down, turned over while the drawer is open.
+          PlainText {
+            id: chevron
+            text: String.fromCodePoint(0xF0140)
+            color: root.dim
+            rotation: root.settingsOpen ? 180 : 0
+            anchors.right: parent.right
+            anchors.rightMargin: Style.spacing.controlPaddingX
+            anchors.verticalCenter: parent.verticalCenter
+            Behavior on rotation { NumberAnimation { duration: Style.duration(200); easing.type: Easing.OutCubic } }
+          }
+        }
+
+        // ---------- The drawer ----------
+        Column {
+          width: parent.width
+          spacing: Style.space(12)
+          visible: root.settingsOpen
+          opacity: root.settingsOpen ? 1 : 0
+          Behavior on opacity { NumberAnimation { duration: Style.duration(200); easing.type: Easing.OutCubic } }
+
+          // Presets, labelled focus / break; the tooltip spells out the rest.
+          Row {
+            id: presetRow
+            width: parent.width
+            spacing: Style.space(6)
+
+            readonly property real cellWidth: (width - spacing * (Model.PRESETS.length - 1)) / Model.PRESETS.length
+
+            Repeater {
+              model: Model.PRESETS
+              Button {
+                required property var modelData
+                required property int index
+                width: presetRow.cellWidth
+                text: strings.t("settings.preset").arg(root.number(modelData.workMinutes)).arg(root.number(modelData.shortBreakMinutes))
+                tooltipText: strings.t("settings.presetTip")
+                  .arg(root.number(modelData.workMinutes)).arg(root.number(modelData.shortBreakMinutes))
+                  .arg(root.number(modelData.longBreakMinutes)).arg(root.number(modelData.longBreakEvery))
+                fontSize: Style.font.bodySmall
+                foreground: root.foreground
+                fontFamily: root.fontFamily
+                bordered: true
+                selected: root.presetIndex === index
+                hasCursor: root.cursorAt("presets", index)
+                onClicked: root.applyPreset(index)
+                onHovered: function(h) { if (h) root.hoverCursor("presets", index) }
               }
+            }
+          }
+
+          // One stepper per length, plus how often the long break comes.
+          Column {
+            width: parent.width
+            spacing: Style.space(4)
+
+            Repeater {
+              model: Model.SETTINGS
+              Stepper {
+                required property var modelData
+                key: modelData.key
+                label: root.settingLabel(modelData.key)
+                valueText: root.settingValue(modelData.key)
+                atMin: root.cfg[modelData.key] <= modelData.min
+                atMax: root.cfg[modelData.key] >= modelData.max
+              }
+            }
+          }
+
+          Item {
+            width: parent.width
+            implicitHeight: Math.max(autoStartLabel.implicitHeight, autoStartSwitch.implicitHeight)
+
+            PlainText {
+              id: autoStartLabel
+              text: strings.t("settings.autoStart")
+              opacity: 0.6
+              elide: Text.ElideRight
+              anchors.left: parent.left
+              anchors.right: autoStartSwitch.left
+              anchors.rightMargin: Style.space(8)
+              anchors.verticalCenter: parent.verticalCenter
+            }
+
+            ToggleSwitch {
+              id: autoStartSwitch
+              checked: root.cfg.autoStart
+              foreground: root.foreground
+              hasCursor: root.cursorAt("autoStart", 0)
+              anchors.right: parent.right
+              // Its own width pads for the cursor ring; line the track up instead.
+              anchors.rightMargin: -cursorPad
+              anchors.verticalCenter: parent.verticalCenter
+              onToggled: root.toggleAutoStart()
+              onHovered: function(h) { if (h) root.hoverCursor("autoStart", 0) }
             }
           }
         }
       }
     }
+  }
+
+  // The stepper values share one column, wide enough for the longest.
+  TextMetrics {
+    id: minutesMetrics
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.bodySmall
+    text: strings.tn("settings.minutes", 888).arg(root.number(888))
+  }
+
+  TextMetrics {
+    id: sessionsMetrics
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.bodySmall
+    text: strings.tn("stats.sessions", 88).arg(root.number(88))
+  }
+
+  // label ............ [-] 25 min [+]
+  component Stepper: Item {
+    id: stepper
+    property string key: ""
+    property string label: ""
+    property string valueText: ""
+    property bool atMin: false
+    property bool atMax: false
+
+    width: parent.width
+    implicitHeight: Math.max(stepperLabel.implicitHeight, less.implicitHeight)
+
+    PlainText {
+      id: stepperLabel
+      text: stepper.label
+      opacity: 0.6
+      elide: Text.ElideRight
+      anchors.left: parent.left
+      anchors.right: less.left
+      anchors.rightMargin: Style.space(8)
+      anchors.verticalCenter: parent.verticalCenter
+    }
+
+    StepButton {
+      id: less
+      iconText: String.fromCodePoint(0xF0374)
+      enabled: !stepper.atMin
+      hasCursor: root.cursorAt(stepper.key, 0)
+      anchors.right: stepperValue.left
+      anchors.verticalCenter: parent.verticalCenter
+      onClicked: root.stepSetting(stepper.key, -1)
+      onHovered: function(h) { if (h) root.hoverCursor(stepper.key, 0) }
+    }
+
+    PlainText {
+      id: stepperValue
+      text: stepper.valueText
+      width: Math.ceil(Math.max(minutesMetrics.advanceWidth, sessionsMetrics.advanceWidth)) + Style.space(12)
+      horizontalAlignment: Text.AlignHCenter
+      anchors.right: more.left
+      anchors.verticalCenter: parent.verticalCenter
+    }
+
+    StepButton {
+      id: more
+      iconText: String.fromCodePoint(0xF0415)
+      enabled: !stepper.atMax
+      hasCursor: root.cursorAt(stepper.key, 1)
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      onClicked: root.stepSetting(stepper.key, 1)
+      onHovered: function(h) { if (h) root.hoverCursor(stepper.key, 1) }
+    }
+  }
+
+  component StepButton: Button {
+    width: implicitHeight
+    iconSize: Style.font.bodySmall
+    foreground: root.foreground
+    fontFamily: root.fontFamily
+    horizontalPadding: Style.space(4)
+    verticalPadding: Style.space(3)
+    bordered: true
+    opacity: enabled ? 1 : 0.35
   }
 
   component PlainText: Text {

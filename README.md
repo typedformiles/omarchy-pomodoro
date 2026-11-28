@@ -28,7 +28,8 @@ omarchy plugin disable tim.pomodoro
 | Panel | Space / Enter | start or pause (or press the button under the cursor) |
 | Panel | `r` | reset the current phase |
 | Panel | `s` | skip to the next phase |
-| Panel | arrows, `h` `j` `k` `l` | move between the buttons |
+| Panel | `t` | open or close the timings drawer |
+| Panel | arrows, `h` `j` `k` `l` | move between the buttons and rows |
 | Panel | Tab / Shift+Tab | switch to the neighbouring bar panel |
 | Panel | Esc | close |
 
@@ -42,7 +43,21 @@ day.
 
 ## Settings
 
-Set these on the plugin's entry in `~/.config/omarchy/shell.json`; the bar
+Open **Timings** at the foot of the panel to change them there. Pick one of
+three presets, or set each value with its − and + buttons:
+
+| Preset | Focus | Short break | Long break | Long break every |
+|---|---|---|---|---|
+| 25 / 5 | 25 | 5 | 15 | 4 |
+| 50 / 10 | 50 | 10 | 30 | 3 |
+| 90 / 20 | 90 | 20 | 30 | 2 |
+
+Focus and long-break lengths step by 5 minutes, short breaks by 1. A change
+made while a phase is under way leaves that phase as it was started; the new
+lengths apply from the next one, or straight away after a reset.
+
+The panel saves to the plugin's entry in `~/.config/omarchy/shell.json`. You
+can also set the values there by hand (finer than the panel's steps); the bar
 reloads on save.
 
 ```json
@@ -107,4 +122,5 @@ omarchy plugin validate ~/.config/omarchy/plugins/tim.pomodoro
 ```
 
 The model tests cover the phase cycle, pause and resume, auto-start, the daily
-tally, time formatting, and broken or markup-shaped state files and settings.
+tally, presets and setting steps, settings changed mid-session, time
+formatting, and broken or markup-shaped state files and settings.

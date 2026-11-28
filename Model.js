@@ -12,16 +12,61 @@ function clampInt(value, min, max, fallback) {
   return Math.max(min, Math.min(max, n))
 }
 
+// The numeric settings, in the order the panel lists them. `step` is how far
+// one press of the panel's - or + moves the value.
+var SETTINGS = [
+  { key: "workMinutes", min: 1, max: 180, step: 5, fallback: 25 },
+  { key: "shortBreakMinutes", min: 1, max: 60, step: 1, fallback: 5 },
+  { key: "longBreakMinutes", min: 1, max: 120, step: 5, fallback: 15 },
+  { key: "longBreakEvery", min: 1, max: 12, step: 1, fallback: 4 }
+]
+
+// Ready-made combinations the panel offers: the classic rhythm, a longer one,
+// and a deep-work one.
+var PRESETS = [
+  { workMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, longBreakEvery: 4 },
+  { workMinutes: 50, shortBreakMinutes: 10, longBreakMinutes: 30, longBreakEvery: 3 },
+  { workMinutes: 90, shortBreakMinutes: 20, longBreakMinutes: 30, longBreakEvery: 2 }
+]
+
+function limits(key) {
+  for (var i = 0; i < SETTINGS.length; i++) if (SETTINGS[i].key === key) return SETTINGS[i]
+  return null
+}
+
 // Settings arrive from shell.json, which the user edits by hand.
 function config(raw) {
   raw = raw || {}
-  return {
-    workMinutes: clampInt(raw.workMinutes, 1, 180, 25),
-    shortBreakMinutes: clampInt(raw.shortBreakMinutes, 1, 60, 5),
-    longBreakMinutes: clampInt(raw.longBreakMinutes, 1, 120, 15),
-    longBreakEvery: clampInt(raw.longBreakEvery, 1, 12, 4),
-    autoStart: raw.autoStart === true
+  var cfg = { autoStart: raw.autoStart === true }
+  for (var i = 0; i < SETTINGS.length; i++) {
+    var s = SETTINGS[i]
+    cfg[s.key] = clampInt(raw[s.key], s.min, s.max, s.fallback)
   }
+  return cfg
+}
+
+// One press of - (direction -1) or + (direction 1) for a numeric setting.
+// It lands on the next multiple of the step, so an odd value set by hand
+// rejoins the grid, and never leaves the setting's range.
+function stepSetting(key, value, direction) {
+  var s = limits(key)
+  if (!s) return value
+  var v = clampInt(value, s.min, s.max, s.fallback)
+  var next = direction < 0
+    ? Math.ceil(v / s.step) * s.step - s.step
+    : Math.floor(v / s.step) * s.step + s.step
+  return Math.max(s.min, Math.min(s.max, next))
+}
+
+// Which preset the settings match exactly, or -1 for a custom combination.
+function presetIndex(cfg) {
+  for (var i = 0; i < PRESETS.length; i++) {
+    var p = PRESETS[i]
+    var match = true
+    for (var key in p) if (cfg[key] !== p[key]) match = false
+    if (match) return i
+  }
+  return -1
 }
 
 function dayKey(now) {
@@ -30,7 +75,7 @@ function dayKey(now) {
 }
 
 function fresh(now) {
-  return { v: 1, phase: "work", running: false, endsAt: 0, remainingMs: -1, completed: 0, day: dayKey(now) }
+  return { v: 1, phase: "work", running: false, endsAt: 0, remainingMs: -1, totalMs: 0, completed: 0, day: dayKey(now) }
 }
 
 function duration(phase, cfg) {
@@ -42,6 +87,10 @@ function duration(phase, cfg) {
 
 // The state file is outside the plugin's control: anything in it that is not
 // a sane value falls back rather than reaching the display.
+//
+// `totalMs` is the length the current phase had when it was started, so the
+// progress bar stays true when the settings change mid-session; 0 means the
+// phase has not started and its length comes from the settings.
 function sanitize(raw, now) {
   var state = fresh(now)
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return state
@@ -51,6 +100,7 @@ function sanitize(raw, now) {
   state.remainingMs = clampInt(raw.remainingMs, -1, MAX_MS, -1)
   if (state.running && state.endsAt <= 0) state.running = false
   if (!state.running) state.endsAt = 0
+  state.totalMs = state.running || state.remainingMs >= 0 ? clampInt(raw.totalMs, 0, MAX_MS, 0) : 0
   // The session count is a daily tally.
   var day = clampInt(raw.day, 0, 99991231, 0)
   state.completed = day === state.day ? clampInt(raw.completed, 0, 999, 0) : 0
@@ -63,16 +113,20 @@ function parse(text, now) {
   return sanitize(raw, now)
 }
 
+// The length of the current phase: as started, or as the settings say now.
+function phaseLength(state, cfg) {
+  return state.totalMs > 0 ? state.totalMs : duration(state.phase, cfg)
+}
+
 function remaining(state, now, cfg) {
-  var full = duration(state.phase, cfg)
   if (state.running) return Math.max(0, Math.min(MAX_MS, state.endsAt - now))
   if (state.remainingMs >= 0) return Math.min(state.remainingMs, MAX_MS)
-  return full
+  return duration(state.phase, cfg)
 }
 
 // 0..1 of the current phase already spent.
 function progress(state, now, cfg) {
-  var full = duration(state.phase, cfg)
+  var full = phaseLength(state, cfg)
   if (full <= 0) return 0
   return Math.max(0, Math.min(1, 1 - remaining(state, now, cfg) / full))
 }
@@ -95,7 +149,7 @@ function copy(state, changes) {
 
 function start(state, now, cfg) {
   if (state.running) return state
-  return copy(state, { running: true, endsAt: now + remaining(state, now, cfg), remainingMs: -1, day: dayKey(now) })
+  return copy(state, { running: true, endsAt: now + remaining(state, now, cfg), remainingMs: -1, totalMs: phaseLength(state, cfg), day: dayKey(now) })
 }
 
 function pause(state, now, cfg) {
@@ -109,7 +163,7 @@ function toggle(state, now, cfg) {
 
 // Back to the top of the current phase, stopped.
 function reset(state) {
-  return copy(state, { running: false, endsAt: 0, remainingMs: -1 })
+  return copy(state, { running: false, endsAt: 0, remainingMs: -1, totalMs: 0 })
 }
 
 function nextPhase(state, cfg, completed) {
@@ -125,7 +179,7 @@ function untilLongBreak(state, cfg) {
 // Leave the current phase without finishing it; a skipped focus session does
 // not count toward the tally.
 function skip(state, cfg) {
-  return copy(state, { phase: nextPhase(state, cfg, state.completed), running: false, endsAt: 0, remainingMs: -1 })
+  return copy(state, { phase: nextPhase(state, cfg, state.completed), running: false, endsAt: 0, remainingMs: -1, totalMs: 0 })
 }
 
 // The running phase reached its end. Every bar instance (one per monitor)
@@ -137,10 +191,11 @@ function complete(state, now, cfg) {
   if (!expired(state, now)) return state
   var completed = state.phase === "work" ? Math.min(999, state.completed + 1) : state.completed
   var phase = nextPhase(state, cfg, completed)
-  var next = copy(state, { phase: phase, completed: completed, running: false, endsAt: 0, remainingMs: -1 })
+  var next = copy(state, { phase: phase, completed: completed, running: false, endsAt: 0, remainingMs: -1, totalMs: 0 })
   if (cfg.autoStart && now - state.endsAt < 60000) {
     next.running = true
-    next.endsAt = state.endsAt + duration(phase, cfg)
+    next.totalMs = duration(phase, cfg)
+    next.endsAt = state.endsAt + next.totalMs
   }
   return next
 }

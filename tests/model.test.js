@@ -89,6 +89,44 @@ check("the tally starts over each day", () => {
   assert.strictEqual(M.parse(saved, T + 24 * 60 * MIN).completed, 0)
 })
 
+check("stepping a setting snaps to its grid and stays in range", () => {
+  assert.strictEqual(M.stepSetting("workMinutes", 25, 1), 30)
+  assert.strictEqual(M.stepSetting("workMinutes", 25, -1), 20)
+  assert.strictEqual(M.stepSetting("workMinutes", 23, 1), 25)
+  assert.strictEqual(M.stepSetting("workMinutes", 23, -1), 20)
+  assert.strictEqual(M.stepSetting("workMinutes", 1, 1), 5)
+  assert.strictEqual(M.stepSetting("workMinutes", 5, -1), 1)
+  assert.strictEqual(M.stepSetting("workMinutes", 180, 1), 180)
+  assert.strictEqual(M.stepSetting("shortBreakMinutes", 5, 1), 6)
+  assert.strictEqual(M.stepSetting("longBreakEvery", 1, -1), 1)
+  assert.strictEqual(M.stepSetting("longBreakEvery", 12, 1), 12)
+  assert.strictEqual(M.stepSetting("workMinutes", "<b>", 1), 30)
+})
+
+check("presets are recognised only on an exact match", () => {
+  assert.strictEqual(M.presetIndex(cfg), 0)
+  assert.strictEqual(M.presetIndex(M.config(M.PRESETS[2])), 2)
+  assert.strictEqual(M.presetIndex(M.config({ ...M.PRESETS[1], longBreakEvery: 4 })), -1)
+  for (const p of M.PRESETS) assert.deepStrictEqual({ ...M.config(p) }, { ...M.config(p), ...p })
+})
+
+check("changing the settings mid-session keeps the current phase as started", () => {
+  const longer = M.config({ workMinutes: 50 })
+  let s = M.start(M.fresh(T), T, cfg)
+  assert.strictEqual(s.totalMs, 25 * MIN)
+  assert.strictEqual(M.remaining(s, T + 5 * MIN, longer), 20 * MIN)
+  assert.ok(Math.abs(M.progress(s, T + 5 * MIN, longer) - 0.2) < 1e-9)
+  s = M.pause(s, T + 5 * MIN, longer)
+  assert.ok(Math.abs(M.progress(s, T + 9 * MIN, longer) - 0.2) < 1e-9)
+  s = M.parse(JSON.stringify(s), T + 9 * MIN)
+  assert.strictEqual(s.totalMs, 25 * MIN)
+  // A phase that has not started yet follows the new settings.
+  assert.strictEqual(M.remaining(M.reset(s), T, longer), 50 * MIN)
+  assert.strictEqual(M.start(M.reset(s), T, longer).endsAt, T + 50 * MIN)
+  // An idle state file carries no stale length.
+  assert.strictEqual(M.parse(JSON.stringify({ ...M.fresh(T), totalMs: 5 * MIN }), T).totalMs, 0)
+})
+
 check("time formatting", () => {
   assert.strictEqual(M.format(25 * MIN), "25:00")
   assert.strictEqual(M.format(59001), "01:00")

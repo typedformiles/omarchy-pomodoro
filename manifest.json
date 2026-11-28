@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "id": "tim.pomodoro",
+  "name": "Pomodoro",
+  "version": "1.0.0",
+  "author": "Tim Norris-Wiles",
+  "license": "MIT",
+  "description": "A Pomodoro focus timer for the Omarchy bar: focus sessions, short and long breaks, and a notification when each one ends.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Pomodoro",
+    "description": "Focus timer with start, pause, reset and skip, and a countdown in the bar.",
+    "category": "Time",
+    "aliases": [
+      "timer",
+      "focus",
+      "tomato"
+    ],
+    "allowMultiple": false,
+    "defaultSection": "centerEnd",
+    "defaults": {
+      "workMinutes": 25,
+      "shortBreakMinutes": 5,
+      "longBreakMinutes": 15,
+      "longBreakEvery": 4,
+      "autoStart": false
+    },
+    "schema": [
+      {
+        "key": "workMinutes",
+        "type": "integer",
+        "label": "Focus session length (minutes)",
+        "min": 1,
+        "max": 180,
+        "step": 1,
+        "defaultValue": 25
+      },
+      {
+        "key": "shortBreakMinutes",
+        "type": "integer",
+        "label": "Short break length (minutes)",
+        "min": 1,
+        "max": 60,
+        "step": 1,
+        "defaultValue": 5
+      },
+      {
+        "key": "longBreakMinutes",
+        "type": "integer",
+        "label": "Long break length (minutes)",
+        "min": 1,
+        "max": 120,
+        "step": 1,
+        "defaultValue": 15
+      },
+      {
+        "key": "longBreakEvery",
+        "type": "integer",
+        "label": "Focus sessions before a long break",
+        "min": 1,
+        "max": 12,
+        "step": 1,
+        "defaultValue": 4
+      },
+      {
+        "key": "autoStart",
+        "type": "boolean",
+        "label": "Start the next session or break automatically",
+        "defaultValue": false
+      }
+    ]
+  }
+}

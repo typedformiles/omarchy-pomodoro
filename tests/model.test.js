@@ -19,7 +19,17 @@ function check(name, fn) { fn(); passed++; console.log("ok  " + name) }
 check("defaults and clamped settings", () => {
   assert.strictEqual(cfg.workMinutes, 25)
   const odd = M.config({ workMinutes: "<b>9</b>", shortBreakMinutes: -4, longBreakMinutes: 1e9, longBreakEvery: 0, autoStart: "yes" })
-  assert.deepStrictEqual({ ...odd }, { workMinutes: 25, shortBreakMinutes: 1, longBreakMinutes: 120, longBreakEvery: 1, autoStart: false })
+  assert.deepStrictEqual({ ...odd }, { workMinutes: 25, shortBreakMinutes: 1, longBreakMinutes: 120, longBreakEvery: 1, autoStart: false, chime: true })
+})
+
+check("the chime is on by default and picks a sound per phase", () => {
+  assert.strictEqual(cfg.chime, true)
+  assert.strictEqual(M.config({ chime: "no" }).chime, true)
+  const work = M.fresh(T)
+  const rest = { ...work, phase: "short" }
+  assert.ok(M.chime(work, cfg).endsWith("/complete.oga"))
+  assert.ok(M.chime(rest, cfg).endsWith("/bell.oga"))
+  assert.strictEqual(M.chime(work, M.config({ chime: false })), "")
 })
 
 check("start, pause and resume keep the time left", () => {

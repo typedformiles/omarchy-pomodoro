@@ -23,6 +23,7 @@
   "settings.every": "Long break every",
   "settings.minutes": { "one": "%1 min", "other": "%1 min" },
   "settings.autoStart": "Start the next phase automatically",
+  "settings.chime": "Play a chime when a phase ends",
   "notify.workDone": "Focus session complete",
   "notify.breakDone": "Break over",
   "notify.nextShort": "Time for a short break.",

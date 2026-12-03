@@ -1,7 +1,8 @@
 # Pomodoro
 
 A Pomodoro focus timer for the Omarchy bar: focus sessions, short and long
-breaks, a countdown beside the bar icon, and a notification when each one ends.
+breaks, a countdown beside the bar icon, and a notification and chime when each
+one ends.
 
 ## Install
 
@@ -71,10 +72,16 @@ reloads on save.
 | `longBreakMinutes` | 15 | 1–120 | long break length |
 | `longBreakEvery` | 4 | 1–12 | focus sessions before a long break |
 | `autoStart` | false | | start the next phase automatically when one ends |
+| `chime` | true | | play a sound when a phase ends |
 
 Out-of-range or malformed values fall back to the default or the nearest limit.
 With `autoStart` on, a phase that ended more than a minute ago (for example
 across a suspend) still waits to be started by hand.
+
+The chime is played with `pw-play` from the freedesktop sound theme:
+`complete.oga` when a focus session ends, `bell.oga` when a break ends. It
+stays quiet while do-not-disturb is on, and skipping or resetting a phase plays
+nothing. Turn it off with the switch at the foot of the Timings drawer.
 
 ## Scripting and keybindings
 
@@ -106,8 +113,8 @@ countdown, which keeps it right across a shell reload or a suspend. Everything
 read from that file is validated before it is displayed.
 
 When a phase ends, each monitor's widget notices. They race to create a
-`claim-<end time>` directory next to the state file, and only the winner sends
-the notification, so you get one.
+`claim-<end time>` directory next to the state file, and only the winner plays
+the chime and sends the notification, so you get one of each.
 
 To clear the timer and today's tally, reset it from the panel or delete the
 state directory and reload the shell with `omarchy restart shell`.

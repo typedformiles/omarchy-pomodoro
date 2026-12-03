@@ -37,7 +37,7 @@ function limits(key) {
 // Settings arrive from shell.json, which the user edits by hand.
 function config(raw) {
   raw = raw || {}
-  var cfg = { autoStart: raw.autoStart === true }
+  var cfg = { autoStart: raw.autoStart === true, chime: raw.chime !== false }
   for (var i = 0; i < SETTINGS.length; i++) {
     var s = SETTINGS[i]
     cfg[s.key] = clampInt(raw[s.key], s.min, s.max, s.fallback)
@@ -198,6 +198,14 @@ function complete(state, now, cfg) {
     next.endsAt = state.endsAt + next.totalMs
   }
   return next
+}
+
+// The sound for the end of a phase, or "" for none: one for a finished focus
+// session, another for the end of a break.
+var SOUNDS = "/usr/share/sounds/freedesktop/stereo/"
+function chime(ended, cfg) {
+  if (!cfg.chime) return ""
+  return SOUNDS + (ended.phase === "work" ? "complete.oga" : "bell.oga")
 }
 
 function same(a, b) {

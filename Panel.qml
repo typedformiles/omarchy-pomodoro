@@ -34,13 +34,14 @@ Panel {
     .arg(number(cfg.workMinutes)).arg(number(cfg.shortBreakMinutes))
     .arg(number(cfg.longBreakMinutes)).arg(number(cfg.longBreakEvery))
   // The action buttons, the timings toggle, and the drawer's rows while it
-  // is open: presets, one stepper per numeric setting, then auto-start.
+  // is open: presets, one stepper per numeric setting, auto-start, then the chime.
   readonly property var rows: {
     var r = ["actions", "settings"]
     if (!settingsOpen) return r
     r.push("presets")
     for (var i = 0; i < Model.SETTINGS.length; i++) r.push(Model.SETTINGS[i].key)
     r.push("autoStart")
+    r.push("chime")
     return r
   }
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
@@ -54,11 +55,15 @@ Panel {
   readonly property string writeScript:
     'mkdir -p "$1" && printf %s "$2" > "$1/.state.$$" && mv -f "$1/.state.$$" "$1/state.json"'
   // Each monitor's instance sees a session end. `mkdir` succeeds for exactly
-  // one of them, and that one sends the notification.
+  // one of them, and that one plays the chime ($6, if any) and sends the
+  // notification. The chime stays quiet while do-not-disturb is on.
   readonly property string notifyScript:
     'mkdir -p "$1" || exit 0; '
     + 'for d in "$1"/claim-*; do [ "$d" = "$1/claim-$2" ] || rmdir "$d" 2>/dev/null; done; '
-    + 'mkdir "$1/claim-$2" 2>/dev/null && exec omarchy-notification-send -u normal -g "$3" "$4" "$5"'
+    + 'mkdir "$1/claim-$2" 2>/dev/null || exit 0; '
+    + 'if [ -n "$6" ] && [ "$(omarchy-shell notifications isDnd 2>/dev/null)" != on ]; then '
+    + '(pw-play "$6" >/dev/null 2>&1 &); fi; '
+    + 'exec omarchy-notification-send -u normal -g "$3" "$4" "$5"'
 
   readonly property double remainingMs: Model.remaining(timer, now, cfg)
   readonly property string timeText: Model.format(remainingMs, function(n) { return Commons.I18n.formatNumber(n, 0) })
@@ -128,7 +133,8 @@ Panel {
     var body = next.phase === "short" ? strings.t("notify.nextShort")
       : next.phase === "long" ? strings.t("notify.nextLong")
       : strings.t("notify.nextWork")
-    Util.execArgv(["sh", "-c", notifyScript, "sh", stateDir, String(ended.endsAt), Model.icon(next), title, body])
+    Util.execArgv(["sh", "-c", notifyScript, "sh", stateDir, String(ended.endsAt), Model.icon(next), title, body,
+      Model.chime(ended, cfg)])
     save(next)
   }
 
@@ -193,6 +199,7 @@ Panel {
   }
 
   function toggleAutoStart() { persistSettings({ autoStart: !cfg.autoStart }) }
+  function toggleChime() { persistSettings({ chime: !cfg.chime }) }
 
   function toggleSettings() {
     settingsOpen = !settingsOpen
@@ -237,6 +244,7 @@ Panel {
     else if (row === "settings") toggleSettings()
     else if (row === "presets") applyPreset(cursorCol)
     else if (row === "autoStart") toggleAutoStart()
+    else if (row === "chime") toggleChime()
     else stepSetting(row, cursorCol === 0 ? -1 : 1)
   }
 
@@ -610,6 +618,34 @@ Panel {
               anchors.verticalCenter: parent.verticalCenter
               onToggled: root.toggleAutoStart()
               onHovered: function(h) { if (h) root.hoverCursor("autoStart", 0) }
+            }
+          }
+
+          Item {
+            width: parent.width
+            implicitHeight: Math.max(chimeLabel.implicitHeight, chimeSwitch.implicitHeight)
+
+            PlainText {
+              id: chimeLabel
+              text: strings.t("settings.chime")
+              opacity: 0.6
+              elide: Text.ElideRight
+              anchors.left: parent.left
+              anchors.right: chimeSwitch.left
+              anchors.rightMargin: Style.space(8)
+              anchors.verticalCenter: parent.verticalCenter
+            }
+
+            ToggleSwitch {
+              id: chimeSwitch
+              checked: root.cfg.chime
+              foreground: root.foreground
+              hasCursor: root.cursorAt("chime", 0)
+              anchors.right: parent.right
+              anchors.rightMargin: -cursorPad
+              anchors.verticalCenter: parent.verticalCenter
+              onToggled: root.toggleChime()
+              onHovered: function(h) { if (h) root.hoverCursor("chime", 0) }
             }
           }
         }

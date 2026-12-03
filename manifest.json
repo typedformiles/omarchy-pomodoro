@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "tim.pomodoro",
   "name": "Pomodoro",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "Tim Norris-Wiles",
   "license": "MIT",
   "description": "A Pomodoro focus timer for the Omarchy bar: focus sessions, short and long breaks, and a notification when each one ends.",
@@ -28,7 +28,8 @@
       "shortBreakMinutes": 5,
       "longBreakMinutes": 15,
       "longBreakEvery": 4,
-      "autoStart": false
+      "autoStart": false,
+      "chime": true
     },
     "schema": [
       {
@@ -72,6 +73,12 @@
         "type": "boolean",
         "label": "Start the next session or break automatically",
         "defaultValue": false
+      },
+      {
+        "key": "chime",
+        "type": "boolean",
+        "label": "Play a chime when a session or break ends",
+        "defaultValue": true
       }
     ]
   }
